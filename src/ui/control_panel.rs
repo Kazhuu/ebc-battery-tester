@@ -1,5 +1,6 @@
 use crate::device;
 use crate::device::OutboundFrame;
+use crate::model::ModelLimits;
 use crate::session::DeviceSession;
 
 #[derive(serde::Deserialize, serde::Serialize)]
@@ -38,6 +39,7 @@ impl ControlPanel {
         ui.separator();
         ui.heading("Control");
         let selected_mode = self.selected_device_mode;
+        let limits = session.limits();
         egui::Grid::new("control_grid").show(ui, |ui| {
             ui.label("Device Mode:");
             egui::ComboBox::from_id_salt("device_mode_selector")
@@ -54,13 +56,13 @@ impl ControlPanel {
             ui.end_row();
             match selected_mode {
                 device::DeviceMode::DischargeConstantCurrent => {
-                    self.discharge_constant_current_params(ui);
+                    self.discharge_constant_current_params(&limits, ui);
                 }
                 device::DeviceMode::DischargeConstantPower => {
-                    self.discharge_constant_power_params(ui);
+                    self.discharge_constant_power_params(&limits, ui);
                 }
                 device::DeviceMode::ChargeConstantVoltage => {
-                    self.charge_constant_voltage_params(ui);
+                    self.charge_constant_voltage_params(&limits, ui);
                 }
             }
         });
@@ -77,13 +79,13 @@ impl ControlPanel {
         }
     }
 
-    fn discharge_constant_current_params(&mut self, ui: &mut egui::Ui) {
+    fn discharge_constant_current_params(&mut self, limits: &ModelLimits, ui: &mut egui::Ui) {
         ui.label("Discharge Current:");
         ui.add(
             egui::DragValue::new(&mut self.discharge_current)
                 .range(
                     device::MIN_DISCHARGE_CURRENT_MA as f32 / 1000.0
-                        ..=device::MAX_DISCHARGE_CURRENT_MA as f32 / 1000.0,
+                        ..=limits.max_discharge_current_ma as f32 / 1000.0,
                 )
                 .suffix(" A")
                 .speed(0.005)
@@ -95,7 +97,8 @@ impl ControlPanel {
         ui.add(
             egui::DragValue::new(&mut self.discharge_cutoff_voltage)
                 .range(
-                    device::MIN_VOLTAGE_MV as f32 / 1000.0..=device::MAX_VOLTAGE_MV as f32 / 1000.0,
+                    device::MIN_VOLTAGE_MV as f32 / 1000.0
+                        ..=limits.max_cutoff_voltage_mv as f32 / 1000.0,
                 )
                 .suffix(" V")
                 .speed(0.005)
@@ -191,11 +194,11 @@ impl ControlPanel {
         });
     }
 
-    fn discharge_constant_power_params(&mut self, ui: &mut egui::Ui) {
+    fn discharge_constant_power_params(&mut self, limits: &ModelLimits, ui: &mut egui::Ui) {
         ui.label("Discharge Power:");
         ui.add(
             egui::DragValue::new(&mut self.discharge_watts)
-                .range(device::MIN_POWER_W..=device::MAX_POWER_W)
+                .range(device::MIN_POWER_W..=limits.max_power_w)
                 .suffix(" W")
                 .speed(1.0),
         );
@@ -204,7 +207,8 @@ impl ControlPanel {
         ui.add(
             egui::DragValue::new(&mut self.discharge_cutoff_voltage)
                 .range(
-                    device::MIN_VOLTAGE_MV as f32 / 1000.0..=device::MAX_VOLTAGE_MV as f32 / 1000.0,
+                    device::MIN_VOLTAGE_MV as f32 / 1000.0
+                        ..=limits.max_cutoff_voltage_mv as f32 / 1000.0,
                 )
                 .suffix(" V")
                 .speed(0.005)
@@ -277,14 +281,14 @@ impl ControlPanel {
         });
     }
 
-    fn charge_constant_voltage_params(&mut self, ui: &mut egui::Ui) {
+    fn charge_constant_voltage_params(&mut self, limits: &ModelLimits, ui: &mut egui::Ui) {
         ui.label("Charge Current:");
         ui.add(
             egui::DragValue::new(&mut self.charge_current)
                 .suffix(" A")
                 .range(
                     device::MIN_CHARGE_CURRENT_MA as f32 / 1000.0
-                        ..=device::MAX_CHARGE_CURRENT_MA as f32 / 1000.0,
+                        ..=limits.max_charge_current_ma as f32 / 1000.0,
                 )
                 .speed(0.005)
                 .max_decimals(2)
@@ -295,7 +299,8 @@ impl ControlPanel {
         ui.add(
             egui::DragValue::new(&mut self.charge_voltage)
                 .range(
-                    device::MIN_VOLTAGE_MV as f32 / 1000.0..=device::MAX_VOLTAGE_MV as f32 / 1000.0,
+                    device::MIN_VOLTAGE_MV as f32 / 1000.0
+                        ..=limits.max_charge_voltage_mv as f32 / 1000.0,
                 )
                 .suffix(" V")
                 .speed(0.005)

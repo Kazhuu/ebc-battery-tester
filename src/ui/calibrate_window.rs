@@ -14,6 +14,7 @@ pub(crate) struct CalibrateWindow {
 impl CalibrateWindow {
     #[expect(clippy::too_many_lines)]
     pub(crate) fn ui(&mut self, session: &mut DeviceSession, ui: &egui::Ui) {
+        let limits = session.limits();
         if !self.open {
             return;
         }
@@ -78,7 +79,7 @@ impl CalibrateWindow {
                     ui.add(
                         egui::DragValue::new(&mut self.current_low)
                             .suffix(" A")
-                            .range(0.0..=device::MAX_CHARGE_CURRENT_MA as f32 / 1000.0)
+                            .range(0.0..=limits.max_charge_current_ma as f32 / 1000.0)
                             .speed(0.001)
                             .max_decimals(3)
                             .custom_parser(|s| s.replace(',', ".").parse::<f64>().ok()),
@@ -96,7 +97,7 @@ impl CalibrateWindow {
                     ui.add(
                         egui::DragValue::new(&mut self.current_high)
                             .suffix(" A")
-                            .range(0.0..=device::MAX_CHARGE_CURRENT_MA as f32 / 1000.0)
+                            .range(0.0..=limits.max_charge_current_ma as f32 / 1000.0)
                             .speed(0.001)
                             .max_decimals(3)
                             .custom_parser(|s| s.replace(',', ".").parse::<f64>().ok()),
