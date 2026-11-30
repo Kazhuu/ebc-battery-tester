@@ -12,6 +12,7 @@ mod update_check;
 mod app;
 mod device;
 mod export;
+mod model;
 mod session;
 mod timer_sync;
 mod ui;
