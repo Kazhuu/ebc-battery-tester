@@ -1,306 +1,251 @@
 # EBC-A20 Battery Tester
 
-Open-source, cross-platform alternative for controlling the ZKETECH EBC-A20
-battery tester. Supports both native and browser environments.
+Open-source software for controlling the **ZKETECH EBC-A20**. Charge and
+discharge batteries, automate a sequence of tests, and compare how much
+capacity different cells deliver under the same load.
 
-![App](images/app.png)
+[Open the web app](https://mauri.codes/ebc-battery-tester/) ·
+[Download for Windows or Linux](https://github.com/Kazhuu/ebc-battery-tester/releases) ·
+[Run a server](docs/server.md) ·
+[Documentation](#documentation)
 
-The deployed web app is available at
-[mauri.codes/ebc-battery-tester](https://mauri.codes/ebc-battery-tester). Before
-using the web app, follow the [WebUSB setup](#access-usb-device-on-browser) for
-your OS to allow the browser to access the device.
+The hosted app and downloads may differ from this checkout. To try the
+features shown below, [build from source](#building-from-source) or
+[run the mock server](#try-it-without-a-tester).
 
-Native desktop binaries for Linux and Windows can be downloaded from the [GitHub
-releases page](https://github.com/Kazhuu/ebc-battery-tester/releases). This
-should work out of the box with default drivers. If you did the WebUSB setup
-above, you need to undo that in order for the native app to discover the serial port.
+![A charge, rest and discharge cycle with live voltage, current, energy and capacity readings](images/app.png)
 
-Also check [Important Notes](#important-notes) before running the app.
-
-If you are interested in the protocol documentation, check [Frame
-Reference](#frame-reference).
-
-The app is built with Rust using [egui](https://github.com/emilk/egui) and
-[eframe](https://github.com/emilk/egui/tree/master/crates/eframe).
-
-This project got featured in
-[Hackaday](https://hackaday.com/2026/06/18/battery-tester-gets-an-app-upgrade/).
-
-## Table of Contents
-
-- [EBC-A20 Battery Tester](#ebc-a20-battery-tester)
-  - [Table of Contents](#table-of-contents)
-  - [Features](#features)
-  - [Missing Features](#missing-features)
-  - [Known Bugs in the Original Software](#known-bugs-in-the-original-software)
-  - [Important Notes](#important-notes)
-  - [Access USB Device on Browser](#access-usb-device-on-browser)
-    - [Windows](#windows)
-    - [Linux](#linux)
-  - [Reverse Engineering](#reverse-engineering)
-    - [General Notes](#general-notes)
-    - [Frame Reference](#frame-reference)
-    - [Firmware Extraction Scripts](#firmware-extraction-scripts)
-  - [Development](#development)
-    - [Native Target Locally](#native-target-locally)
-    - [Web Locally](#web-locally)
-    - [VSCode WASM Target](#vscode-wasm-target)
-    - [CI Checks](#ci-checks)
-    - [Rustfmt](#rustfmt)
-    - [Clippy](#clippy)
-    - [Creating a Release](#creating-a-release)
-  - [Important Resources](#important-resources)
+*The voltage rises during charging, settles during rest, then falls as the
+cell discharges. Screenshots in this guide use simulated data.*
 
 ## Features
 
-- Almost all original software features, see [Missing
-  Features](#missing-features).
-- All input fields support both , and . as a decimal separator.
-- Checks for updates automatically and notifies the user when a newer version is
-  available.
-- Log and save all low-level communication between software and device.
-- Better built-in guidance for the user, e.g. how to do calibration.
+- **Test a battery.** Discharge at constant current (CC) or constant power
+  (CP), or charge at constant voltage (CV).
+- **Watch a test.** Plot voltage, current or power against time, capacity
+  or energy. Switch between the current run and the entire cycle.
+- **Repeat a procedure.** Combine charge, discharge and rest steps in a
+  recipe. Save it, share it as JSON or run it several times.
+- **Monitor from another device.** Connect the tester to a server and
+  check progress from a phone, tablet or desktop.
+- **Compare results.** Browse server history, overlay up to four runs and
+  export full-resolution measurements as CSV.
 
-## Missing Features
+## Getting started
 
-These are missing features compared to the original Windows software.
+Choose where to plug in the tester. Only one application or browser tab
+can control the USB connection at a time.
 
-- Control multiple devices from one software session.
-- Cycles configuration.
-- Plot saving as an image.
-- Data export to CSV and .dat files.
-- Opening exported CSV and .dat files.
-- Internal resistance test.
-- Support for other devices than EBC-A20.
-- Firmware update.
+| How you want to test | Where to connect the cable | What needs to stay open |
+| --- | --- | --- |
+| [Desktop app](#desktop-app) | Windows or Linux PC | The desktop app |
+| [WebUSB](#webusb) | Computer running desktop Chrome or Edge | The browser tab |
+| [Remote server](#remote-server) | A computer or NAS running `ebc-server` | The server process |
 
-These are things that require attention from a development perspective.
+Use the tester's **USB-to-serial cable**. A regular mini-USB cable fits the
+socket but lacks the serial adapter. The desktop app and server use the
+operating system's serial driver for CH340 or CP210x adapters. Direct
+WebUSB supports CH340 only.
 
-- Add tests.
+> [!IMPORTANT]
+> Check the battery manufacturer's voltage, current and temperature limits
+> before starting. Confirm the displayed voltage and polarity, and
+> [read the safety notes](#safety-and-limitations). You can also
+> [try the interface without hardware](#try-it-without-a-tester).
 
-## Known Bugs in the Original Software
+### Desktop app
 
-- All input fields only take , and not . as decimal separator. This software is
-  able to take both. In Europe and China , is used and in USA . is used.
-- Reading graph back to the app from CSV file does not work. The values are read
-  wrong because the , is used for both value separator and decimal separator.
-  `.dat` file imports work as a tab character is used as a value separator.
-- Device screen is reporting firmware version v3.0.3, but v3.0.2 is reported
-  over the USB serial. Hence both this and the original software report the version as
-  v3.0.2 and not v3.0.3.
-- The device firmware checksum calculation is sometimes incorrect, hence this
-  software is ignoring it. For me this was the case with older firmware when I
-  constant current discharged with 1A to 3.3V. The checksum bug happened
-  around 2 mins of discharging. I did not observe this anymore with the newest
-  firmware.
+1. Download the [native application](https://github.com/Kazhuu/ebc-battery-tester/releases)
+   for your platform and plug in the tester.
+2. Launch the app, choose the tester's serial port under **USB Device**
+   and click **Connect**. Use **Refresh** if you plugged it in after launch.
+3. Check the model and readings under **Live Data**.
 
-## Important Notes
+Keep the normal serial driver installed. If you previously switched to
+WinUSB for browser access, restore the serial driver first.
 
-The browser version uses WebUSB to communicate with the device. WebUSB is only
-supported on Chrome, Edge and Opera; for example, the web app will not work with
-Firefox.
+The same desktop app can connect to a [remote server](docs/discovery.md)
+by URL or through **Discovered servers**.
 
-Only the USB cable that ships with the device is
-supported. The cable has a built-in CH340 serial chip, even though the device
-end is a mini USB plug, so any regular mini USB cable will not work.
+### WebUSB
 
-## Access USB Device on Browser
+1. Follow the [Windows or Linux driver instructions](docs/webusb.md).
+   These changes are only needed for direct browser access.
+2. Open [EBC Battery Tester](https://mauri.codes/ebc-battery-tester/)
+   in a WebUSB-capable browser.
+3. Click **Add USB device**, grant access to the adapter, select it and
+   click **Connect**.
 
-This configuration is only needed if you run the app via web browser. Native
-apps work out of the box.
+Keep the tab open and the computer awake throughout the test. To use
+Firefox, Safari or a phone, connect through a server instead.
 
-By default, WebUSB cannot access the device from the browser as the OS driver has
-already claimed the device, locking the browser out. In order to use WebUSB, you
-need to do additional steps. Read the steps for your OS below.
+### Remote server
 
-### Windows
+The server controls the tester and records the measurements. You can close
+the browser, then reopen the server URL on another device to follow the same
+test. The desktop app and browser can both use the same saved recipes.
 
-On Windows you most likely installed the driver that came with the original app.
-This driver will claim the device when you plug in the USB cable. Hence the
-browser will not be able to access the device. You need to change the driver
-with a more generic WinUSB driver. When you do this, the COM port will not appear
-in the original Windows software anymore. To return the old behavior, you can
-always install the original manufacturer driver using the software bundled
-with the Windows app.
+The server has **no built-in authentication**. Use a trusted network and
+never expose the control port directly to the internet.
 
-To change the driver on Windows:
-
-1. Download [Zadig](https://zadig.akeo.ie/) and run it.
-2. In the menu, click `Options` and ensure `List All Devices` is checked.
-3. From the dropdown select `USB Serial`.
-4. On the right `Target Driver`, ensure WinUSB is selected, see the screenshot below.
-5. Click `Replace Driver`.
-
-![Zadig Windows](images/zadig-windows.png)
-
-Unplug and plug the USB cable back to the machine. You should now be able to
-connect to the device using WebUSB.
-
-### Linux
-
-When you plug in the USB cable, the Linux `ch341` driver will claim the USB device
-and you cannot connect to it using WebUSB anymore. You need to unbind it first.
-You can do a one-time unbind with the following command. This will work until you plug
-in the USB cable again.
+To run from this checkout on Linux with Docker Compose, verify the tester's
+serial port and replace `/dev/ttyUSB0` below if necessary:
 
 ```bash
-sudo sh -c 'echo "1-2.3:1.0" > /sys/bus/usb/drivers/ch341/unbind'
+docker build -t ebc-battery-tester:local .
+mkdir -p ./data
+export EBC_DEVICE=/dev/ttyUSB0 EBC_DATA_PATH=./data
+EBC_IMAGE=ebc-battery-tester:local PUID="$(id -u)" PGID="$(id -g)" \
+  SERIAL_GID="$(stat -Lc '%g' "$EBC_DEVICE")" docker compose up -d
 ```
 
-If you want to automatically unbind this when the cable is plugged in, you can
-add the following udev rule.
+Open `http://SERVER:8080/`, replacing `SERVER` with the host's address.
+Check the device status before starting a test. Keep `./data` when you
+upgrade or move the server: it holds your recipes, history and server identity.
+
+[Docker setup](docs/docker.md) · [Run without Docker](docs/server.md) ·
+[Configuration](docs/configuration.md) · [iPhone and iPad](docs/server.md#install-on-iphone-or-ipad)
+
+### Try it without a tester
+
+From the repository root, build the image and run a simulated tester.
+This uses a separate data volume and needs no USB access.
 
 ```bash
-sudo tee /etc/udev/rules.d/99-ebc-tester.rules << 'EOF'
-# Allow browser access to EBC battery tester (CH340, vid:1a86 pid:7523)
-SUBSYSTEM=="usb", ATTRS{idVendor}=="1a86", ATTRS{idProduct}=="7523", MODE="0664", TAG+="uaccess"
-
-# Release ch341 kernel driver immediately after it binds, so WebUSB can claim the interface
-ACTION=="bind", SUBSYSTEM=="usb", ATTRS{idVendor}=="1a86", ATTRS{idProduct}=="7523", DRIVER=="ch341", RUN+="/bin/sh -c 'echo %k > /sys/bus/usb/drivers/ch341/unbind'"
-EOF
+docker build -t ebc-battery-tester:local .
+docker run --rm -p 127.0.0.1:8080:8080 \
+  -e EBC_MOCK=true -e EBC_MDNS=false \
+  -v ebc-mock:/data ebc-battery-tester:local
 ```
 
-Then reload the udev rules with
+Open [localhost:8080](http://127.0.0.1:8080/) and check that the model
+is **EBC-MOCK**. If port 8080 is already in use, change the host port
+or follow the [mock mode guide](docs/server.md#mock-mode).
+
+## Run a test
+
+Under **Control**, choose a device mode, enter the setpoints and cutoffs,
+and verify the units. Give the run a name such as `Cell A` so you can find
+it later. Click **Start** and check that the tester reports the expected
+mode and current.
+
+To see how voltage changes as the battery delivers charge, choose
+**Voltage** as the metric and **Capacity** as the X axis.
+
+![A simulated 1 A discharge plotted against delivered capacity in mAh](images/live.png)
+
+## Automate a battery test
+
+A **recipe** is a reusable list of steps. A **cycle** is one execution
+of that recipe. For example, to compare several cells under the same
+conditions, you could use this sequence:
+
+| Step | Purpose |
+| --- | --- |
+| CV charge | Bring the cell to the chosen charge cutoff. |
+| Rest | Let the voltage settle for a fixed time. |
+| CC discharge | Measure the capacity delivered down to the cutoff voltage. |
+
+1. In **Cycle / Recipe**, choose the first step and set its limits.
+2. Use **Add step** for each subsequent operation. Set **Repeat whole recipe**
+   to `1` for a single pass.
+3. Enter a recipe name and click **Save as new**. Give each execution a
+   distinct name so you can tell the cells apart.
+4. Review the steps, then click **Start saved recipe**. Select **Whole cycle**
+   to see the rest periods and device steps on one timeline.
+
+<details>
+<summary>Screenshot: editing a three-step recipe with simulated settings</summary>
+
+![Recipe editor showing CV charge, a 30-minute rest and CC discharge](images/recipe.png)
+
+</details>
+
+For CV charging, **Charging timeout** limits the whole charge step.
+**Absorption timeout** starts when measured voltage first reaches the
+target. The first limit reached triggers a Stop command; zero disables that limit.
+A timeout alone does not mean the battery is fully charged.
+
+See [Recipes and automated cycles](docs/recipes.md) for examples, file
+sharing and [timeout behaviour](docs/recipes.md#charging-timeouts).
+
+## History and comparison
+
+When connected to a server, open **History**. Choose **Manual runs** for
+individual tests or **Cycles** for complete executions. Open a cycle to
+find the charge and discharge runs within it.
+
+Use **Add to comparison** on up to four runs, then select **Comparison**.
+The first run is the baseline. Choose **Use as baseline** on another run
+to recalculate the differences in capacity and energy.
+
+![Voltage versus capacity for three simulated cells discharged at 1 A](images/comparison.png)
+
+Here, all three cells reached the same cutoff voltage. Cell A delivered
+2,400 mAh, while cell C reached the cutoff after 1,880 mAh.
+
+<details>
+<summary>Screenshot: an archived run and its CSV export</summary>
+
+![History detail with run settings, capacity, energy, voltage graph and Export CSV button](images/history.png)
+
+</details>
+
+Use **Export CSV** for a single run or **Export whole-cycle CSV** for
+the complete timeline. [History and exports](docs/history.md) explains
+which measurements are stored and how the plots are generated.
+
+## Safety and limitations
+
+- Stay within the ratings of the battery, tester, power supply and leads.
+  Monitor the battery during testing. The example settings are illustrative.
+- Use **Stop** to end a test and **Stop recipe** to cancel a cycle.
+  Verify that the tester is inactive and the current has fallen to zero
+  before changing connections.
+- If communication is lost, check the physical tester. It may still be
+  operating. Software timeouts require a running backend and working
+  communication. Interrupted cycles do not resume automatically.
+- Each process controls one EBC-A20. Other models, internal resistance
+  tests, firmware updates and replay of CSV or `.dat` files are unsupported.
+
+## Building from source
+
+The project uses Rust, [egui](https://github.com/emilk/egui) and
+[eframe](https://github.com/emilk/egui/tree/master/crates/eframe).
+With [rustup](https://rustup.rs/) and the
+[platform dependencies](docs/architecture.md#build-from-source) installed,
+run the desktop app from the repository root:
 
 ```bash
-sudo udevadm control --reload-rules
+cargo run --locked --bin ebc_battery_tester
 ```
 
-Now you should be able to connect to the serial port with WebUSB.
+## Documentation
 
-This will prevent using the native app as it will not be able to connect to the
-USB port anymore. To restore the original behavior, just remove the udev rule
-added above and reload udev rules with `sudo udevadm control --reload-rules` and
-reconnect the USB cable.
+| Topic | Guides |
+| --- | --- |
+| Connecting | [WebUSB](docs/webusb.md) · [Remote server](docs/server.md) · [LAN discovery](docs/discovery.md) |
+| Hosting | [Docker and Compose](docs/docker.md) · [Server configuration](docs/configuration.md) |
+| Testing batteries | [Recipes](docs/recipes.md) · [History and exports](docs/history.md) |
+| Integrations | [HTTP and WebSocket API](docs/api.md) |
+| Development | [Architecture and builds](docs/architecture.md) · [Physical control and safety](docs/physical-authority-model.md) · [Regression tests](tests/README.md) |
+| Hardware | [Frame reference](FRAMES.md) · [Reverse-engineering notes](REVERSE_ENGINEERING.md) |
 
-## Reverse Engineering
+## Contributing
 
-### General Notes
+For a device issue, include the tester model, firmware version, operating
+system, connection method and steps to reproduce it. The **Log** window
+can help identify what the device reported. Remove private details before
+sharing logs.
 
-See [REVERSE_ENGINEERING.md](REVERSE_ENGINEERING.md) for my reverse engineering
-notes.
+Run `./check.sh` before submitting code changes. For changes to device
+control, see the [software-only regression tests](tests/README.md).
 
-### Frame Reference
+## Acknowledgements and license
 
-See [FRAMES.md](FRAMES.md) for the complete frame format reference for EBC-A20
-model.
+Created by Mauri Mustonen. The protocol work builds on the
+[EBC-A20 reverse-engineering article](https://pop.fsck.pl/hardware/zketech-ebc-a20.html)
+and the [WebUsbSerialTerminal CH340 implementation](https://github.com/selevo/WebUsbSerialTerminal/blob/main/serial.js).
+The project was [featured on Hackaday](https://hackaday.com/2026/06/18/battery-tester-gets-an-app-upgrade/).
 
-### Firmware Extraction Scripts
-
-Two Python scripts in the project root help you to extract the original firmware
-in two ways.
-
-**`extract_firmware_from_exe.py`** — extracts all device firmware images from
-the Windows software exe file. The firmware files are not included in this repo
-for legal reasons, but you can easily dump them on your own with this script.
-This will output the extracted firmware in `fw_out` folder in project root.
-
-```bash
-python3 extract_firmware_from_exe.py ebc-tester.exe
-```
-
-**`extract_firmware.py`** — extracts firmware from a Wireshark USB capture
-recorded during a live firmware update performed with the original Windows
-software. Feed it the `.pcap` file and it reconstructs the firmware binary.
-
-```bash
-python3 extract_firmware.py firmware-update.pcap firmware_extracted.bin
-```
-
-Both scripts produce identical output for the EBC-A20:
-`fw_out/firmware_id9_EBC-A20.bin`.
-
-## Development
-
-### Native Target Locally
-
-To develop the app locally with auto compile, run
-
-```bash
-cargo-watch -x run
-```
-
-### Web Locally
-
-You can compile your app to [WASM](https://en.wikipedia.org/wiki/WebAssembly)
-and publish it as a web page.
-
-We use [Trunk](https://trunkrs.dev/) to build for web target.
-
-1. Install the required target with `rustup target add wasm32-unknown-unknown`.
-2. Install Trunk with `cargo install --locked trunk`.
-3. Run `trunk serve` to build and serve on `http://127.0.0.1:8080`. Trunk will rebuild automatically if you edit the project.
-4. Open `http://127.0.0.1:8080/index.html#dev` in a browser. See the warning below.
-
-> `assets/sw.js` script will try to cache our app, and loads the cached version when it cannot connect to server allowing your app to work offline (like PWA).
-> appending `#dev` to `index.html` will skip this caching, allowing us to load the latest builds during development.
-
-### VSCode WASM Target
-
-By default, VSCode and rust-analyzer compile and show errors for the native
-target. To get errors and code completion for the WASM target instead, uncomment
-the following line in [.vscode/settings.json](.vscode/settings.json):
-
-```json
-"rust-analyzer.cargo.target": "wasm32-unknown-unknown",
-```
-
-Remember to revert this when switching back to native development.
-
-### CI Checks
-
-To run all CI checks locally at once, use the provided script
-
-```bash
-./check.sh
-```
-
-This runs cargo check, formatting, Clippy, tests and a Trunk WASM build.
-
-### Rustfmt
-
-This project uses rustfmt for code formatting. There is also a CI check that
-enforces correct formatting. Run the formatter locally with
-
-```bash
-cargo fmt
-```
-
-To only check without modifying files, run
-
-```bash
-cargo fmt -- --check
-```
-
-### Clippy
-
-This project uses Clippy linter. There is also a CI check that fails on any
-warnings. Run Clippy locally with
-
-```bash
-cargo clippy --target wasm32-unknown-unknown
-```
-
-### Creating a Release
-
-1. Bump the version in `Cargo.toml` and run `cargo build`.
-2. Commit and push to main, then wait for CI to pass.
-3. Tag the commit with the matching version and push the tag:
-
-```bash
-git tag v<version>
-git push --tags
-```
-
-The release workflow will validate that the tag matches the version in `Cargo.toml`,
-build Linux, Windows and WASM targets, and publish a GitHub release with all three
-as downloadable assets.
-
-## Important Resources
-
-- [ZKETECH EBC-A20 reverse engineering blog post](https://pop.fsck.pl/hardware/zketech-ebc-a20.html) —
-  the starting point for the protocol work; incomplete and contains some inaccuracies.
-- [Python CLI tool for EBC devices](https://gist.github.com/enkiusz/6408645efd622b8a638a14957cd37f47) —
-  command-line tool to control an EBC device from Python.
-- [WebUsbSerialTerminal serial.js](https://github.com/selevo/WebUsbSerialTerminal/blob/main/serial.js) —
-  example code for configuring the CH340 serial chip via WebUSB (baud rate, parity, etc.).
+[MIT license](LICENSE)

@@ -1,0 +1,17 @@
+.git
+.github
+.vscode
+.env
+data/
+dist
+target
+target_*
+Dockerfile*
+docker-compose*.yml
+firmware-update.pcap
+images
+*.bin
+*.exe
+__pycache__
+hardware-*-validation*/
+hardware-*-validation.tar.gz

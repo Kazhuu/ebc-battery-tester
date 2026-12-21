@@ -1,0 +1,20 @@
+services:
+  ebc-battery-tester:
+    image: ${EBC_IMAGE:-ghcr.io/kazhuu/ebc-battery-tester:latest}
+    user: "${PUID:-1000}:${PGID:-1000}"
+    group_add:
+      - "${SERIAL_GID:-20}"
+    devices:
+      - "${EBC_DEVICE:-/dev/ttyUSB0}:/dev/ttyUSB0"
+    ports:
+      - "${EBC_PORT:-8080}:8080"
+    volumes:
+      - "${EBC_DATA_PATH:-./data}:/data"
+    environment:
+      EBC_HTTP_ADDR: 0.0.0.0:8080
+      EBC_SERIAL_PORT: /dev/ttyUSB0
+      EBC_DATA_DIR: /data
+      EBC_STATIC_DIR: /app/dist
+      EBC_MOCK: ${EBC_MOCK:-false}
+      RUST_LOG: ${RUST_LOG:-info}
+    restart: unless-stopped
