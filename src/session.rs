@@ -1,5 +1,6 @@
 use crate::device;
 use crate::export::{LogDirection, LogEntry};
+use crate::model;
 use crate::usb;
 use device::{ConnectionStatus, DeviceEvent, OutboundFrame};
 use egui_plot::PlotPoint;
@@ -18,9 +19,11 @@ pub(crate) struct DeviceSession {
     pub(crate) status: ConnectionStatus,
     pub(crate) firmware_version: Option<String>,
     pub(crate) model_name: Option<String>,
+    model_code: Option<u8>,
+    firmware_version_raw: Option<u16>,
     pub(crate) live_voltage_mv: u16,
     pub(crate) live_current_ma: u16,
-    pub(crate) live_milli_ampere_hours: u16,
+    pub(crate) live_milli_ampere_hours: u32,
     pub(crate) voltage_points: Vec<PlotPoint>,
     pub(crate) amperes_points: Vec<PlotPoint>,
     pub(crate) current_device_mode: Option<device::DeviceMode>,
@@ -44,6 +47,8 @@ impl Default for DeviceSession {
             status: ConnectionStatus::Disconnected,
             firmware_version: None,
             model_name: None,
+            model_code: None,
+            firmware_version_raw: None,
             live_voltage_mv: 0,
             live_current_ma: 0,
             live_milli_ampere_hours: 0,
@@ -131,6 +136,23 @@ impl DeviceSession {
         self.cmd_tx.unbounded_send(OutboundFrame::Disconnect).ok();
     }
 
+    fn detection(&self) -> Option<model::Detection> {
+        self.model_code
+            .map(|code| model::detect(code, self.firmware_version_raw))
+    }
+
+    fn update_model(&mut self, model_code: u8) {
+        self.model_code = Some(model_code);
+        self.model_name = self.detection().map(|d| d.name());
+    }
+
+    /// Limits of the connected model. Before any frame has been received,
+    /// the default (EBC-A20) limits are used.
+    pub(crate) fn limits(&self) -> model::ModelLimits {
+        self.detection()
+            .map_or(model::DEFAULT_LIMITS, |d| d.limits())
+    }
+
     fn handle_firmware_report(&mut self, firmware_report_struct: device::FirmwareReport) {
         self.current_device_mode = Some(firmware_report_struct.device_mode);
         self.mode_on = firmware_report_struct.in_progress;
@@ -138,7 +160,8 @@ impl DeviceSession {
         self.live_current_ma = firmware_report_struct.current_ma;
         self.live_milli_ampere_hours = firmware_report_struct.milli_ampere_hours;
         self.firmware_version = Some(firmware_report_struct.firmware_version);
-        self.model_name = Some(firmware_report_struct.device_type);
+        self.firmware_version_raw = Some(firmware_report_struct.firmware_version_raw);
+        self.update_model(firmware_report_struct.model_code);
     }
 
     fn handle_charge_report(&mut self, charge_report: device::ChargeReport, now: Instant) {
@@ -151,7 +174,7 @@ impl DeviceSession {
         self.live_voltage_mv = charge_report.voltage_mv;
         self.live_current_ma = charge_report.current_ma;
         self.live_milli_ampere_hours = charge_report.milli_ampere_hours;
-        self.model_name = Some(charge_report.device_type);
+        self.update_model(charge_report.model_code);
         if self.mode_on {
             let x = self.elapsed_secs(now);
             self.voltage_points
@@ -175,7 +198,7 @@ impl DeviceSession {
         self.live_voltage_mv = discharge_report_struct.voltage_mv;
         self.live_current_ma = discharge_report_struct.current_ma;
         self.live_milli_ampere_hours = discharge_report_struct.milli_ampere_hours;
-        self.model_name = Some(discharge_report_struct.device_type);
+        self.update_model(discharge_report_struct.model_code);
         if self.mode_on {
             let x = self.elapsed_secs(now);
             self.voltage_points
@@ -199,7 +222,7 @@ impl DeviceSession {
         self.live_voltage_mv = discharge_report_struct.voltage_mv;
         self.live_current_ma = discharge_report_struct.current_ma;
         self.live_milli_ampere_hours = discharge_report_struct.milli_ampere_hours;
-        self.model_name = Some(discharge_report_struct.device_type);
+        self.update_model(discharge_report_struct.model_code);
         if self.mode_on {
             let x = self.elapsed_secs(now);
             self.voltage_points

@@ -13,9 +13,11 @@ pub(crate) const START_BYTE: u8 = 0xfa;
 pub(crate) const END_BYTE: u8 = 0xf8;
 
 pub(crate) const MIN_DISCHARGE_CURRENT_MA: u16 = 10;
-pub(crate) const MAX_DISCHARGE_CURRENT_MA: u16 = 20000;
+// Absolute limits accepted by the command encoders. The limits of the
+// connected model are in `model.rs` and are applied by the UI.
+pub(crate) const MAX_DISCHARGE_CURRENT_MA: u16 = 50000;
 pub(crate) const MIN_CHARGE_CURRENT_MA: u16 = 10;
-pub(crate) const MAX_CHARGE_CURRENT_MA: u16 = 5000;
+pub(crate) const MAX_CHARGE_CURRENT_MA: u16 = 50000;
 pub(crate) const MIN_CHARGE_CUTOFF_CURRENT_MA: u16 = 10;
 pub(crate) const MAX_CHARGE_CUTOFF_CURRENT_MA: u16 = 9990;
 pub(crate) const MIN_POWER_W: u16 = 1;
@@ -30,21 +32,6 @@ pub(crate) const AUTO_MODE_TIME_MIN_MINS: u16 = 0;
 #[expect(unused)]
 pub(crate) const AUTO_MODE_TIME_MAX_MINS: u16 = 10;
 
-// ZKETECH EBC model codes sent from the device.
-pub(crate) enum DeviceType {
-    EbcA05 = 0x05,
-    EbcA10H = 0x06,
-    EbcA20 = 0x09,
-}
-
-pub(crate) fn get_device_model_name(device_type_code: u8) -> String {
-    match device_type_code {
-        x if x == DeviceType::EbcA05 as u8 => "EBC-A05".to_owned(),
-        x if x == DeviceType::EbcA10H as u8 => "EBC-A10H".to_owned(),
-        x if x == DeviceType::EbcA20 as u8 => "EBC-A20".to_owned(),
-        _ => format!("Unknown ({device_type_code:#04x})"),
-    }
-}
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct UsbDeviceInfo {
     pub(crate) product_name: String,
@@ -248,24 +235,27 @@ pub(crate) struct FirmwareReport {
     pub(crate) in_progress: bool,
     pub(crate) current_ma: u16,
     pub(crate) voltage_mv: u16,
-    pub(crate) milli_ampere_hours: u16,
+    pub(crate) milli_ampere_hours: u32,
     #[expect(unused)]
     pub(crate) unknown: u16, // Always 0.
     pub(crate) firmware_version: String,
+    // Raw version as sent by the device, e.g. 311 for 3.1.1.
+    pub(crate) firmware_version_raw: u16,
     // Calibration parameters, offset and gain maybe?
     #[expect(unused)]
     pub(crate) unknown1: u16, // Always 2988
     #[expect(unused)]
     pub(crate) unknown2: u16, // Always 2087
-    pub(crate) device_type: String,
+    // Raw model code, see `model::detect`.
+    pub(crate) model_code: u8,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Copy, Debug)]
 pub(crate) struct ChargeReport {
     pub(crate) in_progress: bool,
     pub(crate) current_ma: u16,
     pub(crate) voltage_mv: u16,
-    pub(crate) milli_ampere_hours: u16,
+    pub(crate) milli_ampere_hours: u32,
     #[expect(unused)]
     pub(crate) unknown: u16, // Always 0.
     #[expect(unused)]
@@ -274,15 +264,16 @@ pub(crate) struct ChargeReport {
     pub(crate) charge_voltage_mv: u16,
     #[expect(unused)]
     pub(crate) cutoff_current_ma: u16,
-    pub(crate) device_type: String,
+    // Raw model code, see `model::detect`.
+    pub(crate) model_code: u8,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Copy, Debug)]
 pub(crate) struct DischargeConstantCurrentReport {
     pub(crate) in_progress: bool,
     pub(crate) current_ma: u16,
     pub(crate) voltage_mv: u16,
-    pub(crate) milli_ampere_hours: u16,
+    pub(crate) milli_ampere_hours: u32,
     #[expect(unused)]
     pub(crate) unknown: u16, // Always 0.
     #[expect(unused)]
@@ -291,15 +282,16 @@ pub(crate) struct DischargeConstantCurrentReport {
     pub(crate) cutoff_voltage_mv: u16,
     #[expect(unused)]
     pub(crate) cutoff_time_min: u16,
-    pub(crate) device_type: String,
+    // Raw model code, see `model::detect`.
+    pub(crate) model_code: u8,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Copy, Debug)]
 pub(crate) struct DischargeConstantPowerReport {
     pub(crate) in_progress: bool,
     pub(crate) current_ma: u16,
     pub(crate) voltage_mv: u16,
-    pub(crate) milli_ampere_hours: u16,
+    pub(crate) milli_ampere_hours: u32,
     #[expect(unused)]
     pub(crate) unknown: u16, // Always 0.
     #[expect(unused)]
@@ -308,7 +300,8 @@ pub(crate) struct DischargeConstantPowerReport {
     pub(crate) cutoff_voltage_mv: u16,
     #[expect(unused)]
     pub(crate) cutoff_time_min: u16,
-    pub(crate) device_type: String,
+    // Raw model code, see `model::detect`.
+    pub(crate) model_code: u8,
 }
 
 #[derive(Clone, Debug)]
@@ -348,12 +341,13 @@ impl InboundFrame {
             in_progress,
             current_ma: decode_base240(payload[1], payload[2]) * 10,
             voltage_mv: decode_base240(payload[3], payload[4]),
-            milli_ampere_hours: decode_base240(payload[5], payload[6]),
+            milli_ampere_hours: decode_capacity_mah(payload[5], payload[6]),
             unknown: decode_base240(payload[7], payload[8]),
             firmware_version: format!("{major}.{minor}.{patch}"),
+            firmware_version_raw: version,
             unknown1: decode_base240(payload[11], payload[12]),
             unknown2: decode_base240(payload[13], payload[14]),
-            device_type: get_device_model_name(payload[15]),
+            model_code: payload[15],
         })
     }
 
@@ -363,12 +357,12 @@ impl InboundFrame {
             in_progress: command_byte == StatusReportType::ChargeConstantCurrentOnReport as u8,
             current_ma: decode_base240(payload[1], payload[2]) * 10,
             voltage_mv: decode_base240(payload[3], payload[4]),
-            milli_ampere_hours: decode_base240(payload[5], payload[6]),
+            milli_ampere_hours: decode_capacity_mah(payload[5], payload[6]),
             unknown: decode_base240(payload[7], payload[8]),
             charge_current_ma: decode_base240(payload[9], payload[10]) * 10,
             charge_voltage_mv: decode_base240(payload[11], payload[12]),
             cutoff_current_ma: decode_base240(payload[13], payload[14]),
-            device_type: get_device_model_name(payload[15]),
+            model_code: payload[15],
         })
     }
 
@@ -378,12 +372,12 @@ impl InboundFrame {
             in_progress: command_byte == StatusReportType::DischargeConstantCurrentOnReport as u8,
             current_ma: decode_base240(payload[1], payload[2]) * 10,
             voltage_mv: decode_base240(payload[3], payload[4]),
-            milli_ampere_hours: decode_base240(payload[5], payload[6]),
+            milli_ampere_hours: decode_capacity_mah(payload[5], payload[6]),
             unknown: decode_base240(payload[7], payload[8]),
             discharge_current_ma: decode_base240(payload[9], payload[10]) * 10,
             cutoff_voltage_mv: decode_base240(payload[11], payload[12]),
             cutoff_time_min: decode_base240(payload[13], payload[14]),
-            device_type: get_device_model_name(payload[15]),
+            model_code: payload[15],
         })
     }
 
@@ -393,12 +387,12 @@ impl InboundFrame {
             in_progress: command_byte == StatusReportType::DischargeConstantPowerOnReport as u8,
             current_ma: decode_base240(payload[1], payload[2]) * 10,
             voltage_mv: decode_base240(payload[3], payload[4]),
-            milli_ampere_hours: decode_base240(payload[5], payload[6]),
+            milli_ampere_hours: decode_capacity_mah(payload[5], payload[6]),
             unknown: decode_base240(payload[7], payload[8]),
             discharge_power_w: decode_base240(payload[9], payload[10]),
             cutoff_voltage_mv: decode_base240(payload[11], payload[12]),
             cutoff_time_min: decode_base240(payload[13], payload[14]),
-            device_type: get_device_model_name(payload[15]),
+            model_code: payload[15],
         })
     }
 }
@@ -547,6 +541,23 @@ fn encode_base240(value: u16) -> (u8, u8) {
 
 fn decode_base240(h: u8, l: u8) -> u16 {
     0xf0 * h as u16 + l as u16
+}
+
+// The capacity field switches to a coarser unit for large values. The upper
+// bits of the high byte select the unit:
+//   0b111x_xxxx: 0.1 Ah steps, offset 0x1C00
+//   0b1xxx_xxxx: 0.01 Ah steps, offset 0x800
+//   otherwise:   1 mAh steps (plain base240)
+fn decode_capacity_mah(h: u8, l: u8) -> u32 {
+    if h & 0xe0 == 0xe0 {
+        let value = (h & 0x3f) as i32 * 0xf0 + l as i32 - 0x1c00;
+        value.max(0) as u32 * 100
+    } else if h & 0x80 != 0 {
+        let value = (h & 0x7f) as i32 * 0xf0 + l as i32 - 0x800;
+        value.max(0) as u32 * 10
+    } else {
+        decode_base240(h, l) as u32
+    }
 }
 
 fn xor_checksum(data: &[u8]) -> u8 {
@@ -834,4 +845,22 @@ fn continue_constant_voltage_charge_command(
         cutoff_current_h,
         cutoff_current_l,
     ])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn capacity_plain_mah() {
+        assert_eq!(decode_capacity_mah(0x05, 0x10), 5 * 240 + 0x10);
+    }
+
+    #[test]
+    fn capacity_coarse_units() {
+        // 0.01 Ah steps: (0x0a * 240 + 0) - 0x800 = 352 -> 3.52 Ah
+        assert_eq!(decode_capacity_mah(0x80 | 0x0a, 0x00), 3520);
+        // 0.1 Ah steps: (0x20 * 240 + 0) - 0x1c00 = 512 -> 51.2 Ah
+        assert_eq!(decode_capacity_mah(0xe0, 0x00), 51200);
+    }
 }
