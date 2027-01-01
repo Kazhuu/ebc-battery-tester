@@ -3,38 +3,64 @@
 Extract EBC device firmware binaries from the ZKETECH Windows software.
 
 The exe embeds one firmware blob per supported device type as a PE CUSTOM resource.
-The blobs are raw flash images written verbatim to the device starting at address
-0x00009000 (the first 36 KB of flash is the bootloader).  Resource ID matches the
-device type byte returned by the bootloader's GET command (e.g. ID 9 = 0x09 = EBC-A20).
+The blobs are STM8 application images, XOR-ed with 0x45, written to the device
+starting at address 0x9000.  STM8 flash starts at 0x8000; the first 4 KB
+(0x8000-0x8FFF) is the vendor bootloader, which removes the XOR while writing.
+Resource ID matches the device type byte returned by the bootloader's GET command
+(e.g. ID 9 = 0x09 = EBC-A20), at least for IDs below 256.
 
 Usage:
     python3 extract_firmware_from_exe.py [eb.exe] [output_dir]
 
-Outputs one file per resource: firmware_id<N>.bin
+Outputs two files per resource (output_dir is created if needed):
+    firmware_id<N>_<model>.bin      plain STM8 code (XOR removed), load at 0x9000;
+                                    this is the one for Ghidra / disassemblers
+    firmware_id<N>_<model>.xor.bin  exactly as stored in the exe (XOR-ed), the form
+                                    the bootloader expects on the wire
+The model name is read from the startup text inside the image when present,
+otherwise taken from DEVICE_NAMES.
 """
 
+import re
 import struct
 import sys
 from pathlib import Path
 
-# Known device type codes (bootloader GET response byte 3).
-# Add more as they are identified from real devices.
+# Device type codes (bootloader GET response byte 3, resource ID).
+# Names come from the startup text inside each image; all of them also appear
+# in eb.exe's own list of model names.  Images 0x10F, 0x187 and 0x188 contain no
+# text (only font bitmaps), so their model is unknown.
 DEVICE_NAMES: dict[int, str] = {
-    0x06: "EBC-A10",
+    0x06: "EBC-A10H",
     0x09: "EBC-A20",
-    0x24: "EBC-A40",
-    0x33: "EBC-A20H",
-    0x65: "EBC-B20R",
-    0xBF: "EBC-A40L",
-    0xE7: "EBC-A20+",
+    0x24: "EBC-A01",
+    0x33: "EBC-A05+",
+    0x65: "EBC-A40L",
+    0xBF: "EBD-A20H",
+    0xE7: "EBD-B10H-72V",
     0x10F: "unknown_0x10F",
-    0x11B: "unknown_0x11B",
-    0x11C: "unknown_0x11C",
+    0x11B: "EBC-B20H-72V",
+    0x11C: "EBC-B20H-108V",
     0x187: "unknown_0x187",
     0x188: "unknown_0x188",
 }
 
-FLASH_BASE = 0x00009000  # firmware start address (after 36 KB bootloader)
+FLASH_BASE = 0x00009000  # application start address (after the 4 KB bootloader at 0x8000)
+XOR_KEY = 0x45  # update images are stored and transferred XOR-ed with this byte
+
+# Startup screen text: "<model padded to 16>\0 ZKETECH V3.0.3 \0"
+_MODEL_RE = re.compile(rb"\s*(EB[CD]-[A-Z0-9+\-]+)\s*\x00 ZKETECH")
+
+
+def xor_decode(data: bytes) -> bytes:
+    """Remove (or apply) the 0x45 XOR; the operation is its own inverse."""
+    return bytes(b ^ XOR_KEY for b in data)
+
+
+def detect_model(payload: bytes) -> str | None:
+    """Return the model name from the image's startup text, if it has one."""
+    m = _MODEL_RE.search(xor_decode(payload))
+    return m.group(1).decode("ascii") if m else None
 
 
 # ---------------------------------------------------------------------------
@@ -209,20 +235,23 @@ def main() -> None:
         print("No CUSTOM resources found.")
         sys.exit(1)
 
+    out_dir.mkdir(parents=True, exist_ok=True)
     print(f"Found {len(resources)} firmware resource(s):\n")
-    print(f"  {'ID':>6}  {'Device':20}  {'Size':>8}  Output file")
-    print(f"  {'──':>6}  {'──────':20}  {'────':>8}  ───────────")
+    print(f"  {'ID':>6}  {'Device':20}  {'Size':>8}  Output files")
+    print(f"  {'──':>6}  {'──────':20}  {'────':>8}  ────────────")
 
     for res_id, payload in sorted(resources):
-        device = DEVICE_NAMES.get(res_id, f"unknown_0x{res_id:X}")
-        out_name = f"firmware_id{res_id}_{device}.bin"
-        out_path = out_dir / out_name
-        out_path.write_bytes(payload)
-        print(f"  {res_id:>6}  {device:20}  {len(payload):>8}  {out_name}")
+        device = detect_model(payload) or DEVICE_NAMES.get(res_id, f"unknown_0x{res_id:X}")
+        stem = f"firmware_id{res_id}_{device}"
+        (out_dir / f"{stem}.bin").write_bytes(xor_decode(payload))
+        (out_dir / f"{stem}.xor.bin").write_bytes(payload)
+        print(f"  {res_id:>6}  {device:20}  {len(payload):>8}  {stem}.bin + .xor.bin")
 
     print(
-        f"\nFlash base address: 0x{FLASH_BASE:08X} (written after the 36 KB bootloader)"
+        f"\nFlash base address: 0x{FLASH_BASE:08X} (after the 4 KB bootloader at 0x8000)"
     )
+    print("  *.bin      plain STM8 code (XOR removed)")
+    print(f"  *.xor.bin  as stored in eb.exe and sent to the bootloader (XOR 0x{XOR_KEY:02X})")
     print("Use extract_firmware.py on an update pcap to verify a specific device.")
 
 

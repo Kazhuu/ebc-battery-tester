@@ -196,7 +196,7 @@ for legal reasons, but you can easily dump them on your own with this script.
 This will output the extracted firmware in `fw_out` folder in project root.
 
 ```bash
-python3 extract_firmware_from_exe.py ebc-tester.exe
+python3 extract_firmware_from_exe.py ebc-tester.exe fw_out/
 ```
 
 **`extract_firmware.py`** — extracts firmware from a Wireshark USB capture
@@ -207,8 +207,15 @@ software. Feed it the `.pcap` file and it reconstructs the firmware binary.
 python3 extract_firmware.py firmware-update.pcap firmware_extracted.bin
 ```
 
+The firmware is stored in the exe and sent to the device XOR-ed with `0x45`, so
+both scripts write two files:
+
+- `<name>.bin`: plain STM8 code (XOR removed), for Ghidra or a disassembler
+  (load address `0x9000`)
+- `<name>.xor.bin`: exactly as stored in the exe and sent over USB
+
 Both scripts produce identical output for the EBC-A20:
-`fw_out/firmware_id9_EBC-A20.bin`.
+`fw_out/firmware_id9_EBC-A20.bin` (+ `.xor.bin`).
 
 ## Development
 

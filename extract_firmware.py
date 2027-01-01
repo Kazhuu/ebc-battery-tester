@@ -2,15 +2,20 @@
 """
 Extract EBC device firmware from a USB pcap captured during a firmware update.
 
-The Windows software (eb.exe) uses the STM32 UART bootloader Write Memory
-command (0x31 / complement 0xCE) over a CH340 USB-serial adapter to write
-128-byte blocks to the device's flash, followed by a Read Memory verify pass
-for each block.  This script:
+The Windows software (eb.exe) talks to the tester's vendor bootloader
+(0x8000-0x8FFF) using ST's STM8 UART bootloader protocol (AN2659; same command
+codes as the STM32 one) at 9600 8E1 over a CH340 USB-serial adapter.  It uses
+the Write Memory command (0x31 / complement 0xCE) to write 128-byte blocks from
+0x9000, followed by a Read Memory verify of each block.  The data on the wire is
+XOR-ed with 0x45 (the same encoding as the images inside eb.exe); the bootloader
+removes the XOR before writing to flash.  This script:
 
   1. Reads any pcapng file captured from the CH340 (VID 0x1A86 PID 0x7523)
   2. Reassembles the serial TX byte stream from Bulk/Interrupt OUT packets
   3. Finds every Write Memory frame and validates its address checksum
   4. Reconstructs the flat binary image from the lowest written address
+  5. Writes it twice: output.bin (plain STM8 code, XOR removed) and
+     output.xor.bin (exactly as sent on the wire, the same as the eb.exe resource)
 
 Usage:
     python3 extract_firmware.py <capture.pcap> [output.bin]
@@ -19,6 +24,8 @@ Usage:
 import struct
 import sys
 from pathlib import Path
+
+XOR_KEY = 0x45  # update data is XOR-ed with this byte on the wire
 
 
 def load_pcapng_tx_stream(path: str) -> bytes:
@@ -59,7 +66,7 @@ def load_pcapng_tx_stream(path: str) -> bytes:
 
 
 def extract_write_memory_ops(tx: bytes) -> list[tuple[int, bytes]]:
-    """Scan the TX byte stream for STM32 Write Memory frames.
+    """Scan the TX byte stream for STM8 bootloader Write Memory frames.
 
     Frame layout (after the bootloader has already ACKed the command byte):
         0x31 0xCE            command + complement
@@ -122,9 +129,9 @@ def extract_write_memory_ops(tx: bytes) -> list[tuple[int, bytes]]:
 def reconstruct_firmware(ops: list[tuple[int, bytes]]) -> tuple[int, bytes]:
     """Assemble flash writes into a flat binary.
 
-    Returns (base_address, binary_image).
-    Gaps between non-contiguous writes are filled with 0x45 (the device's
-    erased-flash fill byte).
+    Returns (base_address, binary_image), still XOR-ed with 0x45 as on the wire.
+    Gaps between non-contiguous writes are filled with 0x45: erased flash is
+    0x00, which is 0x45 in this XOR-ed encoding.
     """
     if not ops:
         raise ValueError("No Write Memory operations found in capture")
@@ -179,8 +186,13 @@ def main() -> None:
     print(f"  Total written: {total_bytes} bytes ({total_bytes / 1024:.1f} KB)")
     print(f"  Image size:    {len(image)} bytes (base 0x{base:08X})")
 
-    Path(out_path).write_bytes(image)
-    print(f"\nFirmware written to: {out_path}")
+    out = Path(out_path)
+    xor_out = out.with_suffix(".xor.bin")
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_bytes(bytes(b ^ XOR_KEY for b in image))
+    xor_out.write_bytes(image)
+    print(f"\nFirmware written to: {out} (plain STM8 code, load at 0x{base:04X})")
+    print(f"                and: {xor_out} (XOR-ed with 0x{XOR_KEY:02X}, as sent on the wire)")
 
 
 if __name__ == "__main__":
